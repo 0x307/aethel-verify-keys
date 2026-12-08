@@ -1,0 +1,25 @@
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  keyset:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Only the expected files
+        run: |
+          extra=$(git ls-files | grep -vxE 'sepolia\.json|ROOT-PUBLIC-KEY\.txt|README\.md|SECURITY\.md|LICENSE|\.gitattributes|scripts/check-keyset\.mjs|\.github/workflows/check\.yml' || true)
+          if [ -n "$extra" ]; then echo "unexpected files: $extra"; exit 1; fi
+      - name: Keyset shape
+        run: node scripts/check-keyset.mjs validate sepolia.json
+      - name: Same as the testnet service
+        run: |
+          curl -sSf --max-time 30 https://verify-sepolia.0x307.com/.well-known/aethel-verify/keys.json -o "$RUNNER_TEMP/live.json"
+          node scripts/check-keyset.mjs same sepolia.json "$RUNNER_TEMP/live.json"
