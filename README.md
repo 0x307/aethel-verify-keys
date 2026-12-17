@@ -1,5 +1,7 @@
 # aethel-verify-keys
 
+Part of the [Hx4 Open-Source Primitives](https://0x307.com/crates), memory-safe Rust and WebAssembly cryptography built by 0x307.
+
 The public keyset for Aethel Verify on the **Base Sepolia testnet**. Test funds have no value. A mainnet keyset does not exist.
 
 A keyset is the list of public keys the service signs receipts with, signed by an offline root key. It is public by design.
