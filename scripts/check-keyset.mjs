@@ -5,8 +5,9 @@
 // seed or any other secret cannot be hidden in it. It does NOT verify the root signature (the deployed harness
 // does, against the pinned root: "keys.json verifies against the Sepolia root").
 //
-//   node scripts/release/check-keyset.mjs validate <file>
-//   node scripts/release/check-keyset.mjs same <file> <file|->     (- reads JSON on stdin)
+//   node scripts/check-keyset.mjs validate <file>
+//   node scripts/check-keyset.mjs same <file> <file|->     (- reads JSON on stdin)
+//   node scripts/check-keyset.mjs expiry <file> <days>     (fails if every key expires within <days>)
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -26,7 +27,7 @@ const sameFields = (obj, allowed) =>
 export function validate(keyset) {
   const problems = [];
   if (!isObject(keyset)) return ["the keyset is not a JSON object"];
-  if (JSON.stringify(keyset).length > MAX_BYTES) problems.push("the keyset is larger than 64 KiB");
+  if (Buffer.byteLength(JSON.stringify(keyset), "utf8") > MAX_BYTES) problems.push("the keyset is larger than 64 KiB");
   if (!sameFields(keyset, TOP)) {
     return [`top level must have exactly ${TOP.join(" and ")}; found ${Object.keys(keyset).join(", ") || "nothing"}`];
   }
@@ -51,6 +52,7 @@ export function validate(keyset) {
   if (!Array.isArray(payload.keys) || payload.keys.length < 1 || payload.keys.length > 16) {
     return [...problems, "payload.keys must list between 1 and 16 keys"];
   }
+  const seen = new Set();
   payload.keys.forEach((key, i) => {
     const at = `keys[${i}]`;
     if (!isObject(key) || !sameFields(key, KEY)) {
@@ -58,6 +60,8 @@ export function validate(keyset) {
       return;
     }
     if (typeof key.key_id !== "string" || !KEY_ID.test(key.key_id)) problems.push(`${at}.key_id is not a plain key id`);
+    else if (seen.has(key.key_id)) problems.push(`${at}.key_id ${key.key_id} appears more than once`);
+    else seen.add(key.key_id);
     for (const f of ["not_before", "not_after"]) {
       if (!Number.isInteger(key[f]) || key[f] <= 0) problems.push(`${at}.${f} must be a positive integer`);
     }
@@ -78,7 +82,18 @@ export function canonical(value) {
   return JSON.stringify(value);
 }
 
-const readJson = (where) => JSON.parse(readFileSync(where === "-" ? 0 : where, "utf8"));
+/** Read and parse JSON, refusing input over the size cap before parsing it. */
+const readJson = (where) => {
+  const raw = readFileSync(where === "-" ? 0 : where);
+  if (raw.length > MAX_BYTES) throw new Error(`${where} is larger than 64 KiB`);
+  return JSON.parse(raw.toString("utf8"));
+};
+
+/** Seconds until the last key in a valid keyset stops being valid. */
+export function secondsLeft(keyset, nowSeconds) {
+  const payload = JSON.parse(Buffer.from(keyset.payload, "base64url").toString("utf8"));
+  return Math.max(...payload.keys.map((k) => k.not_after)) - nowSeconds;
+}
 
 function main(argv) {
   const [cmd, a, b] = argv;
@@ -108,7 +123,22 @@ function main(argv) {
     console.log(`keyset: ${a} and ${b} are the same`);
     return 0;
   }
-  console.error("usage: check-keyset.mjs validate <file> | same <file> <file|->");
+  if (cmd === "expiry" && a && /^\d+$/.test(b ?? "")) {
+    const keyset = readJson(a);
+    const problems = validate(keyset);
+    if (problems.length > 0) {
+      console.error(`keyset ${a}: refused:\n  - ${problems.join("\n  - ")}`);
+      return 1;
+    }
+    const days = secondsLeft(keyset, Math.floor(Date.now() / 1000)) / 86400;
+    if (days < Number(b)) {
+      console.error(`keyset ${a}: the last key expires in ${days.toFixed(1)} days, under ${b}; stage a successor key`);
+      return 1;
+    }
+    console.log(`keyset ${a}: the last key expires in ${days.toFixed(1)} days`);
+    return 0;
+  }
+  console.error("usage: check-keyset.mjs validate <file> | same <file> <file|-> | expiry <file> <days>");
   return 2;
 }
 
