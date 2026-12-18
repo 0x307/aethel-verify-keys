@@ -19,6 +19,8 @@ jobs:
           if [ -n "$extra" ]; then echo "unexpected files: $extra"; exit 1; fi
       - name: Keyset shape
         run: node scripts/check-keyset.mjs validate sepolia.json
+      - name: Keyset not about to expire
+        run: node scripts/check-keyset.mjs expiry sepolia.json 14
       - name: Same as the testnet service
         run: |
           curl -sSf --max-time 30 https://verify-sepolia.0x307.com/.well-known/aethel-verify/keys.json -o "$RUNNER_TEMP/live.json"
